@@ -37,6 +37,7 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'finder',
 ]
 
 MIDDLEWARE = [
@@ -78,6 +79,24 @@ DATABASES = {
         'NAME': BASE_DIR / 'db.sqlite3',
     }
 }
+
+# sqlite3 has no OPTIONS["init_command"] like MySQL, so PRAGMAs that need to
+# be applied per-connection (e.g. mmap_size) are set via this signal instead.
+# journal_mode=WAL is a persistent file-level setting (set once by
+# finder/management/commands/load.py) and doesn't need to be repeated here.
+from django.db.backends.signals import connection_created
+
+
+def _set_sqlite_pragmas(sender, connection, **kwargs):
+    if connection.vendor == 'sqlite':
+        with connection.cursor() as cursor:
+            # Memory-map the db file so hot pages are served at RAM speed.
+            # Reclaimable by the OS under memory pressure, unlike a hard
+            # :memory: copy, so safe to set generously.
+            cursor.execute('PRAGMA mmap_size = 17179869184;')  # 16GiB
+
+
+connection_created.connect(_set_sqlite_pragmas)
 
 
 # Password validation
