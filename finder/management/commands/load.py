@@ -3,13 +3,20 @@
 Expects columns: page_id_from, page_title_from, page_id_to, page_title_to
 (the schema produced by scripts/to_parquet.py from data/wikilink.csv).
 
+Writes into the same db.sqlite3 that Django serves reads from (whatever
+settings.DATABASES['default'] points at) via bulk_create + ignore_conflicts,
+so it appends on top of whatever's already there and is safe to re-run.
+
 This is a one-time bulk load for a read-only dataset, so it:
   - enables WAL mode for better read/write coexistence,
-  - streams the parquet file in batches instead of loading it whole,
-  - loads pages first (deduplicated, bulk_create + ignore_conflicts),
-    then loads link edges directly into the M2M through table
-    (bypassing the M2M manager, which would be far too slow row-by-row
-    at this scale),
+  - streams the parquet file in a single pass, batch by batch, instead of
+    loading it whole or reading it twice,
+  - per batch, writes that batch's pages first (deduplicated within the
+    batch, bulk_create + ignore_conflicts) then that batch's link edges
+    directly into the M2M through table (bypassing the M2M manager, which
+    would be far too slow row-by-row at this scale) - pages-before-links
+    ordering is required because Django enables SQLite's foreign_keys
+    enforcement by default,
   - runs ANALYZE at the end so the query planner has fresh statistics.
 """
 
@@ -51,15 +58,8 @@ class Command(BaseCommand):
 
         with connection.cursor() as cursor:
             cursor.execute("PRAGMA journal_mode=WAL;")
-            # Memory-map the db file so hot pages are served at RAM speed.
-            # Unlike an explicit :memory: copy, mmap'd pages are reclaimable
-            # by the OS under memory pressure instead of risking OOM/swap
-            # thrashing, so this is safe to set generously.
-            cursor.execute("PRAGMA mmap_size = 17179869184;")  # 16GiB
 
-        pages = self._load_pages(path, batch_size)
-        self._load_links(path, batch_size)
-        del pages
+        self._load(path, batch_size)
 
         self.stdout.write("Running ANALYZE...")
         with connection.cursor() as cursor:
@@ -67,53 +67,40 @@ class Command(BaseCommand):
 
         self.stdout.write(self.style.SUCCESS("Done."))
 
-    def _load_pages(self, path, batch_size):
-        self.stdout.write("Pass 1/2: collecting unique pages...")
-        t0 = time.monotonic()
-        pages = {}  # page_id -> page_title, first title seen wins
-        pf = pq.ParquetFile(path)
-        for batch in pf.iter_batches(
-            batch_size=batch_size,
-            columns=["page_id_from", "page_title_from", "page_id_to", "page_title_to"],
-        ):
-            d = batch.to_pydict()
-            for pid, title in zip(d["page_id_from"], d["page_title_from"]):
-                if pid not in pages:
-                    pages[pid] = title
-            for pid, title in zip(d["page_id_to"], d["page_title_to"]):
-                if pid not in pages:
-                    pages[pid] = title
-        self.stdout.write(
-            f"  found {len(pages):,} unique pages in {time.monotonic() - t0:.1f}s"
-        )
-
-        self.stdout.write("  writing pages to db...")
-        t0 = time.monotonic()
-        items = list(pages.items())
-        with transaction.atomic():
-            for i in range(0, len(items), batch_size):
-                chunk = items[i : i + batch_size]
-                Page.objects.bulk_create(
-                    [Page(page_id=pid, page_title=title) for pid, title in chunk],
-                    ignore_conflicts=True,
-                )
-        self.stdout.write(f"  wrote pages in {time.monotonic() - t0:.1f}s")
-        return pages
-
-    def _load_links(self, path, batch_size):
-        self.stdout.write("Pass 2/2: loading links...")
+    def _load(self, path, batch_size):
+        self.stdout.write("Loading pages and links...")
         t0 = time.monotonic()
         Through = Page.links.through
         pf = pq.ParquetFile(path)
+        rows = 0
         with transaction.atomic():
             for batch in pf.iter_batches(
                 batch_size=batch_size,
-                columns=["page_id_from", "page_id_to"],
+                columns=["page_id_from", "page_title_from", "page_id_to", "page_title_to"],
             ):
                 d = batch.to_pydict()
-                links = [
-                    Through(from_page_id=f, to_page_id=t)
-                    for f, t in zip(d["page_id_from"], d["page_id_to"])
-                ]
-                Through.objects.bulk_create(links, ignore_conflicts=True)
-        self.stdout.write(f"  loaded links in {time.monotonic() - t0:.1f}s")
+                from_ids, from_titles = d["page_id_from"], d["page_title_from"]
+                to_ids, to_titles = d["page_id_to"], d["page_title_to"]
+
+                # Dedup within this batch only - cross-batch dupes are cheap
+                # to let SQLite's ignore_conflicts handle instead of holding
+                # a global id->title map in memory for the whole file.
+                page_map = {}  # page_id -> page_title, first title seen wins
+                for pid, title in zip(from_ids, from_titles):
+                    page_map.setdefault(pid, title)
+                for pid, title in zip(to_ids, to_titles):
+                    page_map.setdefault(pid, title)
+
+                Page.objects.bulk_create(
+                    [Page(page_id=pid, page_title=title) for pid, title in page_map.items()],
+                    ignore_conflicts=True,
+                )
+                Through.objects.bulk_create(
+                    [Through(from_page_id=f, to_page_id=t) for f, t in zip(from_ids, to_ids)],
+                    ignore_conflicts=True,
+                )
+
+                rows += len(from_ids)
+                self.stdout.write(f"  {rows:,} rows processed", ending="\r")
+
+        self.stdout.write(f"\n  loaded {rows:,} rows in {time.monotonic() - t0:.1f}s")

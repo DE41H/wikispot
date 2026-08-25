@@ -81,19 +81,27 @@ DATABASES = {
 }
 
 # sqlite3 has no OPTIONS["init_command"] like MySQL, so PRAGMAs that need to
-# be applied per-connection (e.g. mmap_size) are set via this signal instead.
+# be applied per-connection (e.g. cache_size) are set via this signal instead.
 # journal_mode=WAL is a persistent file-level setting (set once by
 # finder/management/commands/load.py) and doesn't need to be repeated here.
-from django.db.backends.signals import connection_created
-
+#
+# The app itself only reads through this connection after the one-time
+# bulk load, so these are tuned for read-heavy serving. (query_only isn't
+# set here since this signal applies to every connection unconditionally,
+# including migrate/admin/management commands that legitimately write.)
+from django.db.backends.signals import connection_created  # noqa: E402
 
 def _set_sqlite_pragmas(sender, connection, **kwargs):
     if connection.vendor == 'sqlite':
         with connection.cursor() as cursor:
-            # Memory-map the db file so hot pages are served at RAM speed.
-            # Reclaimable by the OS under memory pressure, unlike a hard
-            # :memory: copy, so safe to set generously.
-            cursor.execute('PRAGMA mmap_size = 17179869184;')  # 16GiB
+            # SQLite's own per-connection page cache. Reclaimable by the OS
+            # under memory pressure, unlike a hard :memory: copy, so safe to
+            # set generously - 6GiB leaves headroom on the ~10GB available.
+            cursor.execute('PRAGMA cache_size = -6000000;')  # 6GiB
+            # Temp b-trees for sorting/intermediates go to RAM instead of a
+            # disk temp file. No separate size knob - MEMORY mode just means
+            # they never spill to disk, bounded only by available RAM.
+            cursor.execute('PRAGMA temp_store = MEMORY;')
 
 
 connection_created.connect(_set_sqlite_pragmas)
@@ -123,7 +131,7 @@ AUTH_PASSWORD_VALIDATORS = [
 
 LANGUAGE_CODE = 'en-us'
 
-TIME_ZONE = 'UTC'
+TIME_ZONE = 'Asia/Kolkata'
 
 USE_I18N = True
 
