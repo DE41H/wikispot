@@ -1,0 +1,14 @@
+# SITE_ADDRESS controls TLS: "localhost" uses Caddy's internal CA, a real
+# domain (e.g. wikispot.example.com) gets an automatic Let's Encrypt cert.
+{$SITE_ADDRESS:localhost} {
+	encode gzip
+
+	# Serve collected static files directly.
+	handle_path /static/* {
+		root * /srv/staticfiles
+		file_server
+	}
+
+	# Everything else goes to Django.
+	reverse_proxy web:8000
+}

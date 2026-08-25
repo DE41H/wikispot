@@ -1,0 +1,14 @@
+# Large data - mounted at runtime, never baked into the image.
+db.sqlite3*
+data/
+
+# Python / env / build artifacts.
+__pycache__/
+*.pyc
+.venv/
+staticfiles/
+
+# VCS & local files.
+.git/
+docker/.env
+*.log

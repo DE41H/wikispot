@@ -1,0 +1,42 @@
+# Development stack: Django runserver (autoreload) + Caddy.
+#   export DOCKER_UID=$(id -u) DOCKER_GID=$(id -g)
+#   docker compose -f docker/docker-compose.dev.yaml up --build
+name: wikispot-dev
+
+services:
+  web:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    restart: unless-stopped
+    user: "${DOCKER_UID:-1000}:${DOCKER_GID:-1000}"
+    environment:
+      DJANGO_DEBUG: "1"
+      DJANGO_DB_PATH: /data/db.sqlite3
+      DJANGO_ALLOWED_HOSTS: "*"
+    volumes:
+      - ../config:/app/config
+      - ../finder:/app/finder
+      - ../manage.py:/app/manage.py
+      - ../db.sqlite3:/data/db.sqlite3
+    tmpfs:
+      - /data
+    command: ["python", "manage.py", "runserver", "0.0.0.0:8000"]
+    ports:
+      - "8000:8000"
+
+  caddy:
+    image: caddy:2-alpine
+    depends_on:
+      - web
+    environment:
+      SITE_ADDRESS: localhost
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+
+volumes:
+  caddy_data:

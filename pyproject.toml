@@ -8,4 +8,5 @@ dependencies = [
     "django>=6.1",
     "polars>=1.43.2",
     "pyarrow>=25.0.1",
+    "gunicorn>=23.0.0,<24",
 ]
