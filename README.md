@@ -156,12 +156,13 @@ cp docker/.env.example docker/.env
 # edit docker/.env: set DJANGO_SECRET_KEY, DJANGO_ALLOWED_HOSTS, SITE_ADDRESS
 python -c "from django.core.management.utils import get_random_secret_key as k; print(k())"
 
-export DOCKER_UID=$(id -u) DOCKER_GID=$(id -g)
-docker compose -f docker/docker-compose.prod.yaml up -d --build
+./docker/deploy.sh
 ```
 Point `SITE_ADDRESS` at a real domain and Caddy provisions a Let's Encrypt cert
 automatically. `db.sqlite3` is bind‑mounted read‑from‑disk; WAL sidecars live on a
-writable `tmpfs`.
+writable `tmpfs`. `deploy.sh` sets `DOCKER_UID`/`DOCKER_GID` and creates/fixes
+ownership of `db.sqlite3` so it stays writable by the container user — run it
+again for every redeploy instead of calling `docker compose` directly.
 </details>
 
 ---
