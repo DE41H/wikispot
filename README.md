@@ -7,7 +7,7 @@
   \_/\_/|_|_\_\_/__/ .__/\___/\__|
                    |_|
 ```
-
+ 
 # `wikispot` &nbsp;·&nbsp; `>_ trace`
 
 **Six degrees of Wikipedia, in a single hop of the imagination.**
