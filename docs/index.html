@@ -1,0 +1,983 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>wikispot // trace</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      /* palette --------------------------------------------------------- */
+      --void:        #05080a;
+      --panel:       #0a1210;
+      --panel-2:     #0d1815;
+      --chrome:      #0f1c18;
+      --phosphor:    #35f39a;   /* primary phosphor green            */
+      --phosphor-dim:#0f5c3a;
+      --amber:       #ffc25a;   /* secondary accent: meta / warnings */
+      --magenta:     #ff5c8a;   /* error channel                     */
+      --text:        #b6f5cf;
+      --text-hi:     #eafff2;
+      --muted:       #4f7a66;
+      --line:        #143026;
+      --line-hi:     #1e4a38;
+      --glow:        0 0 8px rgba(53, 243, 154, 0.45);
+      --glow-soft:   0 0 22px rgba(53, 243, 154, 0.18);
+      --mono: "JetBrains Mono", ui-monospace, "SF Mono", "Menlo", "Cascadia Code", monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 1.25rem;
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 16px;
+      background:
+        radial-gradient(1200px 600px at 50% -10%, rgba(53, 243, 154, 0.10), transparent 60%),
+        radial-gradient(900px 500px at 100% 110%, rgba(255, 194, 90, 0.06), transparent 55%),
+        var(--void);
+      background-attachment: fixed;
+    }
+
+    /* matrix digital-rain behind everything -----------------------------*/
+    #matrix {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 0;
+      pointer-events: none;
+      opacity: 0.55;
+    }
+    /* vignette so the rain fades toward the center, keeping the
+       terminal readable while the edges stay alive with code */
+    body::after {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 1;
+      background:
+        radial-gradient(900px 620px at 50% 50%, var(--void) 0%, rgba(5, 8, 10, 0.72) 42%, transparent 78%);
+    }
+
+    /* faint scanline / crt texture — the signature atmosphere, kept quiet */
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 9999;
+      background: repeating-linear-gradient(
+        to bottom,
+        rgba(0, 0, 0, 0) 0px,
+        rgba(0, 0, 0, 0) 2px,
+        rgba(0, 0, 0, 0.16) 3px,
+        rgba(0, 0, 0, 0) 4px
+      );
+      mix-blend-mode: multiply;
+      opacity: 0.5;
+    }
+
+    /* ---- terminal window ---------------------------------------------- */
+    .term {
+      position: relative;
+      z-index: 2;
+      width: 100%;
+      max-width: 760px;
+      background: linear-gradient(180deg, var(--panel-2), var(--panel));
+      border: 1px solid var(--line-hi);
+      border-radius: 12px;
+      box-shadow:
+        0 40px 120px rgba(0, 0, 0, 0.6),
+        var(--glow-soft),
+        inset 0 0 0 1px rgba(53, 243, 154, 0.04);
+      overflow: hidden;
+    }
+
+    .term__bar {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      padding: 0.7rem 1rem;
+      background: var(--chrome);
+      border-bottom: 1px solid var(--line-hi);
+    }
+    .dot { width: 12px; height: 12px; border-radius: 50%; opacity: 0.9; }
+    .dot--r { background: #ff5f57; }
+    .dot--y { background: #febc2e; }
+    .dot--g { background: #28c840; }
+    .term__title {
+      margin-left: 0.5rem;
+      font-size: 0.8rem;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .term__title b { color: var(--phosphor); font-weight: 700; }
+
+    .term__body { padding: 2rem 2rem 2.25rem; }
+
+    /* boot / heading ---------------------------------------------------- */
+    .boot {
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin: 0 0 1.4rem;
+      line-height: 1.7;
+    }
+    .boot .ok { color: var(--phosphor); }
+    .boot .amber { color: var(--amber); }
+
+    h1 {
+      margin: 0 0 0.35rem;
+      font-size: 2.35rem;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+      color: var(--text-hi);
+      text-shadow: var(--glow);
+    }
+    h1 .prompt { color: var(--phosphor); }
+    h1 .cursor {
+      display: inline-block;
+      width: 0.6ch;
+      height: 1.05em;
+      margin-left: 0.15ch;
+      background: var(--phosphor);
+      box-shadow: var(--glow);
+      transform: translateY(0.14em);
+      animation: blink 1.05s steps(1) infinite;
+    }
+    @keyframes blink { 0%, 50% { opacity: 1; } 50.01%, 100% { opacity: 0; } }
+
+    p.tagline {
+      margin: 0 0 2rem;
+      color: var(--muted);
+      font-size: 0.95rem;
+      letter-spacing: 0.01em;
+    }
+    p.tagline .amber { color: var(--amber); }
+
+    /* form -------------------------------------------------------------- */
+    form { display: flex; flex-direction: column; gap: 1.4rem; }
+
+    .field { display: flex; flex-direction: column; gap: 0.5rem; position: relative; }
+
+    label {
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--phosphor);
+      text-transform: uppercase;
+      letter-spacing: 0.16em;
+    }
+    label .hint { color: var(--muted); font-weight: 400; letter-spacing: 0.04em; text-transform: none; }
+
+    .combobox { position: relative; }
+    .combobox__wrap {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      padding: 0 0.9rem;
+      border-radius: 9px;
+      border: 1px solid var(--line-hi);
+      background: rgba(0, 0, 0, 0.35);
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .combobox__wrap:focus-within {
+      border-color: var(--phosphor);
+      box-shadow: var(--glow-soft), inset 0 0 0 1px rgba(53, 243, 154, 0.15);
+    }
+    .combobox__chevron { color: var(--phosphor); font-weight: 700; user-select: none; }
+    .combobox input[type="text"] {
+      flex: 1;
+      width: 100%;
+      font-family: var(--mono);
+      font-size: 1.05rem;
+      padding: 0.9rem 0;
+      border: none;
+      background: transparent;
+      color: var(--text-hi);
+      caret-color: var(--phosphor);
+    }
+    .combobox input[type="text"]::placeholder { color: var(--muted); }
+    .combobox input[type="text"]:focus { outline: none; }
+
+    .combobox__status {
+      min-width: 1.4rem;
+      text-align: right;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+    .combobox__status.ready { color: var(--phosphor); text-shadow: var(--glow); }
+
+    /* dropdown ---------------------------------------------------------- */
+    .combobox-list {
+      position: absolute;
+      z-index: 50;
+      top: calc(100% + 8px);
+      left: 0;
+      right: 0;
+      max-height: 280px;
+      overflow-y: auto;
+      background: var(--panel-2);
+      border: 1px solid var(--phosphor-dim);
+      border-radius: 9px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7), var(--glow-soft);
+      display: none;
+      padding: 5px;
+      scrollbar-width: thin;
+      scrollbar-color: var(--phosphor-dim) transparent;
+    }
+    .combobox-list::-webkit-scrollbar { width: 10px; }
+    .combobox-list::-webkit-scrollbar-thumb { background: var(--phosphor-dim); border-radius: 6px; }
+    .combobox-list.open { display: block; }
+
+    .combobox-list__head {
+      padding: 0.4rem 0.65rem 0.55rem;
+      font-size: 0.72rem;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--muted);
+      border-bottom: 1px dashed var(--line-hi);
+      margin-bottom: 4px;
+    }
+
+    .combobox-option {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      padding: 0.65rem 0.7rem;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 0.98rem;
+      color: var(--text);
+      transition: background 0.08s ease, color 0.08s ease;
+    }
+    .combobox-option .marker { color: var(--phosphor-dim); }
+    .combobox-option:hover,
+    .combobox-option.active {
+      background: rgba(53, 243, 154, 0.12);
+      color: var(--text-hi);
+    }
+    .combobox-option:hover .marker,
+    .combobox-option.active .marker { color: var(--phosphor); }
+
+    .combobox-empty, .combobox-loading {
+      padding: 0.7rem;
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+    .combobox-loading::after {
+      content: "_";
+      animation: blink 0.9s steps(1) infinite;
+      color: var(--phosphor);
+    }
+
+    /* submit button ----------------------------------------------------- */
+    button[type="submit"] {
+      margin-top: 0.35rem;
+      padding: 1.15rem 1.25rem;
+      border: 1px solid var(--phosphor);
+      border-radius: 10px;
+      background: linear-gradient(180deg, rgba(53, 243, 154, 0.22), rgba(53, 243, 154, 0.08));
+      color: var(--text-hi);
+      font-family: var(--mono);
+      font-size: 1.05rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      cursor: pointer;
+      box-shadow: var(--glow-soft), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      transition: transform 0.08s ease, box-shadow 0.15s ease, background 0.15s ease, color 0.15s ease;
+    }
+    button[type="submit"] .flare { color: var(--phosphor); text-shadow: var(--glow); }
+    button[type="submit"]:hover:not(:disabled) {
+      background: linear-gradient(180deg, rgba(53, 243, 154, 0.34), rgba(53, 243, 154, 0.14));
+      box-shadow: 0 0 26px rgba(53, 243, 154, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    }
+    button[type="submit"]:focus-visible {
+      outline: 2px solid var(--phosphor);
+      outline-offset: 3px;
+    }
+    button[type="submit"]:active:not(:disabled) { transform: translateY(1px) scale(0.995); }
+    button[type="submit"]:disabled {
+      border-color: var(--line-hi);
+      background: rgba(255, 255, 255, 0.02);
+      color: var(--muted);
+      box-shadow: none;
+      cursor: not-allowed;
+    }
+    button[type="submit"]:disabled .flare { color: var(--muted); text-shadow: none; }
+
+    /* error ------------------------------------------------------------- */
+    .error {
+      margin-top: 1.75rem;
+      padding: 0.85rem 1rem;
+      border: 1px solid rgba(255, 92, 138, 0.4);
+      border-left: 3px solid var(--magenta);
+      border-radius: 8px;
+      background: rgba(255, 92, 138, 0.07);
+      color: var(--magenta);
+      font-size: 0.92rem;
+    }
+    .error::before { content: "err: "; color: var(--magenta); opacity: 0.7; }
+
+    /* result: traceroute-style hop list --------------------------------- */
+    .trace { margin-top: 2rem; }
+    .trace__head {
+      font-size: 0.82rem;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+      margin-bottom: 1rem;
+    }
+    .trace__head b { color: var(--phosphor); text-shadow: var(--glow); }
+
+    .hops { list-style: none; margin: 0; padding: 0; }
+    .hop {
+      display: flex;
+      align-items: center;
+      gap: 0.9rem;
+      padding: 0.15rem 0;
+      position: relative;
+    }
+    .hop__idx {
+      flex: 0 0 auto;
+      width: 2.4rem;
+      text-align: right;
+      color: var(--phosphor-dim);
+      font-size: 0.85rem;
+      font-weight: 500;
+    }
+    .hop__wire {
+      flex: 0 0 auto;
+      width: 1.4rem;
+      display: flex;
+      justify-content: center;
+      color: var(--phosphor-dim);
+      align-self: stretch;
+      position: relative;
+    }
+    .hop__wire::before {
+      content: "";
+      position: absolute;
+      top: -0.5rem; bottom: -0.5rem;
+      width: 1px;
+      background: var(--line-hi);
+    }
+    .hop:first-child .hop__wire::before { top: 50%; }
+    .hop:last-child .hop__wire::before { bottom: 50%; }
+    .hop__node-dot {
+      position: relative;
+      z-index: 1;
+      width: 9px; height: 9px;
+      border-radius: 50%;
+      background: var(--phosphor);
+      box-shadow: var(--glow);
+    }
+    .hop a.hop__node {
+      flex: 1;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin: 0.28rem 0;
+      padding: 0.6rem 0.85rem;
+      border: 1px solid var(--line-hi);
+      border-radius: 8px;
+      background: rgba(0, 0, 0, 0.3);
+      color: var(--text-hi);
+      text-decoration: none;
+      font-size: 0.98rem;
+      transition: border-color 0.12s ease, background 0.12s ease, transform 0.08s ease, box-shadow 0.12s ease;
+    }
+    .hop a.hop__node .ext { margin-left: auto; color: var(--muted); font-size: 0.8rem; }
+    .hop a.hop__node:hover {
+      border-color: var(--phosphor);
+      background: rgba(53, 243, 154, 0.1);
+      box-shadow: var(--glow-soft);
+      transform: translateX(2px);
+    }
+    .hop a.hop__node:hover .ext { color: var(--phosphor); }
+    .hop a.hop__node:focus-visible { outline: 2px solid var(--phosphor); outline-offset: 2px; }
+
+    .trace__meta {
+      margin-top: 1.1rem;
+      color: var(--muted);
+      font-size: 0.82rem;
+      letter-spacing: 0.03em;
+    }
+    .trace__meta b { color: var(--amber); }
+
+    @media (prefers-reduced-motion: reduce) {
+      .cursor, .combobox-loading::after { animation: none; }
+      * { transition: none !important; }
+    }
+
+    @media (max-width: 560px) {
+      .term__body { padding: 1.5rem 1.25rem 1.75rem; }
+      h1 { font-size: 1.9rem; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="matrix" aria-hidden="true"></canvas>
+  <main class="term" role="main">
+    <div class="term__bar">
+      <span class="dot dot--r"></span>
+      <span class="dot dot--y"></span>
+      <span class="dot dot--g"></span>
+      <span class="term__title"><b>wikispot</b> — /usr/bin/trace</span>
+    </div>
+
+    <div class="term__body">
+      <p class="boot">
+        <span class="ok">[ ok ]</span> linked to en.wikipedia.org/w/api.php<br>
+        <span class="ok">[ ok ]</span> live bidirectional BFS engine online<br>
+        <span class="amber">[ &gt;&gt; ]</span> awaiting two endpoints
+      </p>
+
+      <h1><span class="prompt">$</span> wikispot<span class="cursor"></span></h1>
+      <p class="tagline">trace the shortest chain of <span class="amber">wikilinks</span> between any two pages.</p>
+
+      <form method="get" id="search-form">
+        <div class="field">
+          <label for="from-input">from <span class="hint">// origin page</span></label>
+          <div class="combobox" data-combobox>
+            <div class="combobox__wrap">
+              <span class="combobox__chevron">&rsaquo;</span>
+              <input type="text" id="from-input" role="combobox" aria-autocomplete="list" aria-expanded="false"
+                     autocomplete="off" spellcheck="false" placeholder="type to search pages…">
+              <span class="combobox__status" data-status></span>
+            </div>
+            <input type="hidden" data-hidden-title data-side="from">
+            <div class="combobox-list" data-list role="listbox"></div>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="to-input">to <span class="hint">// destination page</span></label>
+          <div class="combobox" data-combobox>
+            <div class="combobox__wrap">
+              <span class="combobox__chevron">&rsaquo;</span>
+              <input type="text" id="to-input" role="combobox" aria-autocomplete="list" aria-expanded="false"
+                     autocomplete="off" spellcheck="false" placeholder="type to search pages…">
+              <span class="combobox__status" data-status></span>
+            </div>
+            <input type="hidden" data-hidden-title data-side="to">
+            <div class="combobox-list" data-list role="listbox"></div>
+          </div>
+        </div>
+
+        <button type="submit" id="submit-btn" disabled>
+          <span class="flare">&gt;_</span> run trace
+        </button>
+      </form>
+
+      <p class="error" id="error" hidden></p>
+
+      <section class="trace" id="trace" hidden>
+        <p class="trace__head" id="trace-head"></p>
+        <ol class="hops" id="hops"></ol>
+        <p class="trace__meta" id="trace-meta"></p>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    /* ---- matrix digital rain ------------------------------------------ */
+    (function () {
+      const canvas = document.getElementById("matrix");
+      if (!canvas) return;
+      const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const ctx = canvas.getContext("2d");
+
+      // glyph pool: katakana + latin + digits + shell symbols for that
+      // classic "screen full of code" look
+      const GLYPHS = (
+        "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホ" +
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" +
+        "@#$%&*+=/<>[]{}():;~^|"
+      ).split("");
+
+      const FONT_SIZE = 16;
+      let columns = 0;
+      let drops = [];
+      let dpr = 1;
+
+      function reset() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(window.innerWidth * dpr);
+        canvas.height = Math.floor(window.innerHeight * dpr);
+        canvas.style.width = window.innerWidth + "px";
+        canvas.style.height = window.innerHeight + "px";
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        columns = Math.ceil(window.innerWidth / FONT_SIZE);
+        drops = new Array(columns)
+          .fill(0)
+          .map(() => Math.random() * -50);
+        // clear
+        ctx.fillStyle = "#05080a";
+        ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
+      }
+
+      function draw() {
+        // translucent black fade -> leaves fading trails behind glyphs
+        ctx.fillStyle = "rgba(5, 8, 10, 0.08)";
+        ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
+        ctx.font = FONT_SIZE + "px 'JetBrains Mono', ui-monospace, monospace";
+
+        for (let i = 0; i < drops.length; i++) {
+          const ch = GLYPHS[(Math.random() * GLYPHS.length) | 0];
+          const x = i * FONT_SIZE;
+          const y = drops[i] * FONT_SIZE;
+
+          // leading glyph is bright white-green, the rest phosphor
+          if (Math.random() > 0.975) {
+            ctx.fillStyle = "#d7ffe9";
+            ctx.shadowColor = "#35f39a";
+            ctx.shadowBlur = 8;
+          } else {
+            ctx.fillStyle = "#20b972";
+            ctx.shadowBlur = 0;
+          }
+          ctx.fillText(ch, x, y);
+          ctx.shadowBlur = 0;
+
+          if (y > window.innerHeight && Math.random() > 0.975) {
+            drops[i] = Math.random() * -20;
+          }
+          drops[i] += 1;
+        }
+      }
+
+      reset();
+      let resizeTimer = null;
+      window.addEventListener("resize", () => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(reset, 150);
+      });
+
+      if (prefersReduced) {
+        // one static frame, no animation
+        draw();
+      } else {
+        let last = 0;
+        (function loop(now) {
+          if (now - last >= 55) {
+            draw();
+            last = now;
+          }
+          requestAnimationFrame(loop);
+        })(0);
+      }
+    })();
+
+    /* ---- live wikipedia API + bidirectional BFS ------------------------ */
+    const API = "https://en.wikipedia.org/w/api.php";
+    const MAX_REQUESTS = 2500;
+    const MAX_MS = 90000;
+    const MAX_BACKWARD_LEVEL_REQUESTS = 40;
+    const CONCURRENCY = 6;
+    const CHUNK = 50;
+
+    async function wiki(params, signal) {
+      const url = API + "?" + new URLSearchParams({
+        action: "query", format: "json", formatversion: "2", origin: "*", ...params,
+      });
+      for (let attempt = 0; ; attempt++) {
+        const res = await fetch(url, { signal });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.error) throw new Error(data.error.info);
+          return data;
+        }
+        if (attempt >= 3 || (res.status !== 429 && res.status < 500)) {
+          throw new Error("wikipedia api answered " + res.status);
+        }
+        await new Promise((r) => setTimeout(r, 600 * 2 ** attempt));
+      }
+    }
+
+    function chunks(list) {
+      const out = [];
+      for (let i = 0; i < list.length; i += CHUNK) out.push(list.slice(i, i + CHUNK));
+      return out;
+    }
+
+    // Each worker pulls the next chunk; stops early once run.done is set.
+    async function pool(items, run, fn) {
+      let i = 0;
+      const worker = async () => { while (i < items.length && !run.done) await fn(items[i++]); };
+      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, items.length) }, worker));
+    }
+
+    // Follows `continue` tokens; every request counts against the budget.
+    async function paged(run, params, onPage, levelCap) {
+      let cont = {};
+      while (cont && !run.done) {
+        if (++run.requests > MAX_REQUESTS || performance.now() - run.t0 > MAX_MS) throw new Error(`gave up after ${run.requests - 1} requests — these pages are probably 4+ hops apart.`);
+        if (levelCap && ++levelCap.used > levelCap.max) throw levelCap;
+        const data = await wiki({ ...params, ...cont }, run.signal);
+        onPage(data);
+        cont = data.continue || null;
+        run.report();
+      }
+    }
+
+    // Maps API page titles (after normalisation + redirects) back to the keys we asked for.
+    function keyOf(data, keys) {
+      const norm = Object.fromEntries((data.query?.normalized || []).map((n) => [n.from, n.to]));
+      const redir = Object.fromEntries((data.query?.redirects || []).map((r) => [r.from, r.to]));
+      const map = {};
+      for (const k of keys) {
+        const n = norm[k] ?? k;
+        map[redir[n] ?? n] ??= k;
+      }
+      return (title) => map[title] ?? title;
+    }
+
+    async function resolve(titles, signal) {
+      const data = await wiki({ titles: titles.join("|"), redirects: 1 }, signal);
+      const key = keyOf(data, titles);
+      const out = {};
+      for (const p of data.query.pages) out[key(p.title)] = p.missing || p.invalid ? null : p.title;
+      return out;
+    }
+
+    async function trace(fromTitle, toTitle, signal, onProgress) {
+      const ends = await resolve([fromTitle, toTitle], signal);
+      const start = ends[fromTitle];
+      const end = ends[toTitle];
+      if (!start) throw new Error(`no wikipedia page called "${fromTitle}".`);
+      if (!end) throw new Error(`no wikipedia page called "${toTitle}".`);
+      if (start === end) return { path: [start], requests: 1 };
+
+      const fwd = new Map([[start, null]]);
+      const bwd = new Map([[end, null]]);
+      let fwdFrontier = [start];
+      let bwdFrontier = [];
+      let bwdOpen = true;
+      let meet = null;
+      let depth = 0;
+
+      const run = {
+        signal, requests: 1, t0: performance.now(), done: false,
+        report: () => onProgress({ depth, fwd: fwd.size, bwd: bwd.size, requests: run.requests, backward: bwdOpen }),
+      };
+      const found = (node) => { meet ??= node; run.done = true; };
+
+      // Redirects to the destination count as the destination itself.
+      await paged(run, { prop: "redirects", titles: end, rdnamespace: 0, rdlimit: "max" }, (data) => {
+        for (const r of data.query.pages[0]?.redirects || []) bwd.set(r.title, null);
+      });
+      bwdFrontier = [...bwd.keys()];
+
+      while (fwdFrontier.length && !meet) {
+        depth++;
+        const next = new Set();
+        if (!bwdOpen || !bwdFrontier.length || fwdFrontier.length <= bwdFrontier.length) {
+          await pool(chunks(fwdFrontier), run, (chunk) => paged(run,
+            { prop: "links", titles: chunk.join("|"), plnamespace: 0, pllimit: "max", redirects: 1 },
+            (data) => {
+              const key = keyOf(data, chunk);
+              for (const page of data.query?.pages || []) {
+                const src = key(page.title);
+                for (const { title } of page.links || []) {
+                  if (!fwd.has(title)) { fwd.set(title, src); next.add(title); }
+                  if (bwd.has(title)) found(title);
+                }
+              }
+            }));
+          fwdFrontier = [...next];
+        } else {
+          const cap = { used: 0, max: MAX_BACKWARD_LEVEL_REQUESTS };
+          let pending = bwdFrontier;
+          try {
+            while (pending.length && !meet) {
+              const redirects = [];
+              await pool(chunks(pending), run, (chunk) => paged(run,
+                { prop: "linkshere", titles: chunk.join("|"), lhnamespace: 0, lhlimit: "max", lhprop: "title|redirect" },
+                (data) => {
+                  for (const page of data.query?.pages || []) {
+                    for (const { title, redirect } of page.linkshere || []) {
+                      if (bwd.has(title)) continue;
+                      // A redirect stands in for its target at the same distance.
+                      bwd.set(title, redirect ? bwd.get(page.title) : page.title);
+                      if (redirect) redirects.push(title);
+                      else next.add(title);
+                      if (fwd.has(title)) found(title);
+                    }
+                  }
+                }, cap));
+              pending = redirects;
+            }
+            bwdFrontier = [...next];
+          } catch (err) {
+            if (err !== cap) throw err;
+            bwdOpen = false;
+            depth--;
+          }
+        }
+        run.report();
+      }
+      if (!meet) return { path: [], requests: run.requests };
+
+      const path = [];
+      for (let n = meet; n !== null; n = fwd.get(n)) path.unshift(n);
+      for (let n = bwd.get(meet); n !== null; n = bwd.get(n)) path.push(n);
+
+      const names = await resolve(path, signal);
+      run.requests++;
+      const canonical = path.map((t) => names[t] || t);
+      return { path: canonical.filter((t, i) => t !== canonical[i - 1]), requests: run.requests };
+    }
+
+    /* ---- combobox / form logic ---------------------------------------- */
+    (function () {
+      const submitBtn = document.getElementById("submit-btn");
+
+      function updateSubmitState() {
+        const titles = document.querySelectorAll("[data-hidden-title]");
+        submitBtn.disabled = !Array.from(titles).every((el) => el.value);
+      }
+
+      document.querySelectorAll("[data-combobox]").forEach((box) => {
+        const input = box.querySelector("input[type=text]");
+        const hiddenTitle = box.querySelector("[data-hidden-title]");
+        const list = box.querySelector("[data-list]");
+        const status = box.querySelector("[data-status]");
+        let controller = null;
+        let activeIndex = -1;
+        let options = [];
+
+        function setStatus(state) {
+          // state: "", "ready", "typing"
+          if (state === "ready") {
+            status.textContent = "✓";
+            status.classList.add("ready");
+          } else {
+            status.textContent = "";
+            status.classList.remove("ready");
+          }
+        }
+
+        function closeList() {
+          list.classList.remove("open");
+          list.innerHTML = "";
+          activeIndex = -1;
+          options = [];
+          input.setAttribute("aria-expanded", "false");
+        }
+
+        function selectOption(opt) {
+          input.value = opt.page_title.replace(/_/g, " ");
+          hiddenTitle.value = opt.page_title;
+          setStatus("ready");
+          closeList();
+          updateSubmitState();
+        }
+
+        function showLoading() {
+          list.innerHTML = '<div class="combobox-loading">searching</div>';
+          list.classList.add("open");
+          input.setAttribute("aria-expanded", "true");
+        }
+
+        function renderOptions(results) {
+          list.innerHTML = "";
+          options = results;
+          activeIndex = -1;
+
+          const head = document.createElement("div");
+          head.className = "combobox-list__head";
+          head.textContent = results.length
+            ? results.length + " match" + (results.length === 1 ? "" : "es") + " · ↑↓ to move · ↵ to select"
+            : "no matches";
+          list.appendChild(head);
+
+          if (!results.length) {
+            const empty = document.createElement("div");
+            empty.className = "combobox-empty";
+            empty.textContent = "// no pages start with that prefix";
+            list.appendChild(empty);
+          } else {
+            results.forEach((opt, i) => {
+              const el = document.createElement("div");
+              el.className = "combobox-option";
+              el.setAttribute("role", "option");
+              const marker = document.createElement("span");
+              marker.className = "marker";
+              marker.textContent = "›";
+              const label = document.createElement("span");
+              label.textContent = opt.page_title.replace(/_/g, " ");
+              el.appendChild(marker);
+              el.appendChild(label);
+              el.addEventListener("mousedown", (e) => {
+                e.preventDefault();
+                selectOption(opt);
+              });
+              el.addEventListener("mousemove", () => {
+                activeIndex = i;
+                syncActive();
+              });
+              list.appendChild(el);
+            });
+          }
+          list.classList.add("open");
+          input.setAttribute("aria-expanded", "true");
+        }
+
+        function syncActive() {
+          const items = list.querySelectorAll(".combobox-option");
+          items.forEach((el, i) => el.classList.toggle("active", i === activeIndex));
+          if (activeIndex >= 0 && items[activeIndex]) {
+            items[activeIndex].scrollIntoView({ block: "nearest" });
+          }
+        }
+
+        function highlight(delta) {
+          const items = list.querySelectorAll(".combobox-option");
+          if (!items.length) return;
+          activeIndex = (activeIndex + delta + items.length) % items.length;
+          syncActive();
+        }
+
+        function query(q) {
+          if (controller) controller.abort();
+          controller = new AbortController();
+          showLoading();
+          wiki({ list: "prefixsearch", pssearch: q, psnamespace: 0, pslimit: 8 }, controller.signal)
+            .then((data) => renderOptions(data.query.prefixsearch.map((p) => ({ page_title: p.title }))))
+            .catch((err) => {
+              if (err.name !== "AbortError") closeList();
+            });
+        }
+
+        input.addEventListener("input", () => {
+          hiddenTitle.value = "";
+          setStatus("");
+          updateSubmitState();
+          const q = input.value.trim();
+          if (q.length < 2) {
+            closeList();
+            return;
+          }
+          query(q);
+        });
+
+        // Re-open results when refocusing a field that has a pending query
+        input.addEventListener("focus", () => {
+          const q = input.value.trim();
+          if (!hiddenTitle.value && q.length >= 2 && !list.classList.contains("open")) {
+            query(q);
+          }
+        });
+
+        input.addEventListener("keydown", (e) => {
+          if (e.key === "ArrowDown") {
+            if (!list.classList.contains("open")) {
+              const q = input.value.trim();
+              if (q.length >= 2) query(q);
+              return;
+            }
+            e.preventDefault();
+            highlight(1);
+          } else if (e.key === "ArrowUp") {
+            if (!list.classList.contains("open")) return;
+            e.preventDefault();
+            highlight(-1);
+          } else if (e.key === "Enter") {
+            if (list.classList.contains("open") && activeIndex >= 0) {
+              e.preventDefault();
+              selectOption(options[activeIndex]);
+            }
+          } else if (e.key === "Escape") {
+            closeList();
+          }
+        });
+
+        input.addEventListener("blur", () => {
+          setTimeout(closeList, 140);
+        });
+
+        const preset = new URLSearchParams(location.search).get(hiddenTitle.dataset.side);
+        if (preset) selectOption({ page_title: preset });
+      });
+
+      updateSubmitState();
+    })();
+
+    /* ---- run a trace from the form ------------------------------------ */
+    (function () {
+      const form = document.getElementById("search-form");
+      const submitBtn = document.getElementById("submit-btn");
+      const errorEl = document.getElementById("error");
+      const traceEl = document.getElementById("trace");
+      const head = document.getElementById("trace-head");
+      const hops = document.getElementById("hops");
+      const meta = document.getElementById("trace-meta");
+      const plural = (n) => (n === 1 ? "" : "s");
+      let controller = null;
+
+      async function go() {
+        const from = document.querySelector('[data-side="from"]').value;
+        const to = document.querySelector('[data-side="to"]').value;
+        if (!from || !to) return;
+        history.replaceState(null, "", "?" + new URLSearchParams({ from, to }));
+        controller?.abort();
+        controller = new AbortController();
+        const mine = controller;
+        const t0 = performance.now();
+        errorEl.hidden = true;
+        traceEl.hidden = false;
+        hops.innerHTML = "";
+        meta.textContent = "";
+        head.textContent = "resolving endpoints…";
+        submitBtn.disabled = true;
+        try {
+          const { path, requests } = await trace(from, to, mine.signal, (p) => {
+            head.innerHTML = `tracing — depth <b>${p.depth}</b> · <b>${p.fwd}</b> fwd · <b>${p.bwd}</b> bwd · <b>${p.requests}</b> req`
+              + (p.backward ? "" : " · backward side too wide, forward only");
+          });
+          if (!path.length) throw new Error("no path found between these pages.");
+          const n = path.length - 1;
+          head.innerHTML = `trace complete — <b>${n}</b> hop${plural(n)} across <b>${path.length}</b> nodes:`;
+          path.forEach((title, i) => {
+            const li = document.createElement("li");
+            li.className = "hop";
+            li.innerHTML = '<span class="hop__idx"></span><span class="hop__wire"><span class="hop__node-dot"></span></span>'
+              + '<a class="hop__node" target="_blank" rel="noopener noreferrer"><span class="ext">open ↗</span></a>';
+            li.querySelector(".hop__idx").textContent = i;
+            const a = li.querySelector("a");
+            a.href = "https://en.wikipedia.org/wiki/" + encodeURIComponent(title.replace(/ /g, "_"));
+            a.prepend(title);
+            hops.appendChild(li);
+          });
+          const secs = ((performance.now() - t0) / 1000).toFixed(1);
+          meta.innerHTML = `exit 0 // <b>${path.length}</b> pages · <b>${n}</b> hop${plural(n)} · <b>${requests}</b> requests · <b>${secs}</b>s`;
+        } catch (err) {
+          if (mine.signal.aborted) return;
+          traceEl.hidden = true;
+          errorEl.textContent = err.message;
+          errorEl.hidden = false;
+        } finally {
+          if (controller === mine) submitBtn.disabled = false;
+        }
+      }
+
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        go();
+      });
+      go();
+    })();
+  </script>
+</body>
+</html>
